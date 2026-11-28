@@ -4,46 +4,63 @@ namespace App\Http\Controllers;
 
 use App\Models\Grandmaster;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 
 class GrandmasterController extends Controller
 {
+    /**
+     * Гроссмейстеры всех пользователей.
+     */
     public function index()
     {
-        $grandmasters = Grandmaster::orderBy('id')->get();
+        $grandmasters = Grandmaster::with('user')->orderBy('id')->get();
+
         return view('grandmasters.index', compact('grandmasters'));
     }
 
     public function create()
     {
+        Gate::authorize('create-grandmaster');
+
         return view('grandmasters.create');
     }
 
     public function store(Request $request)
     {
+        Gate::authorize('create-grandmaster');
+
         $data = $this->validateGrandmaster($request);
 
         if ($request->hasFile('image')) {
             $data['image'] = $this->saveImage($request->file('image'));
         }
 
-        Grandmaster::create($data);
+        // Создаём через связь: в user_id записывается ID текущего пользователя
+        $request->user()->grandmasters()->create($data);
 
-        return redirect()->route('grandmasters.index')->with('success', 'Гроссмейстер добавлен.');
+        return redirect()->route('users.show', $request->user())
+            ->with('success', 'Гроссмейстер добавлен.');
     }
 
     public function show(Grandmaster $grandmaster)
     {
+        $grandmaster->load('user');
+
         return view('grandmasters.show', compact('grandmaster'));
     }
 
     public function edit(Grandmaster $grandmaster)
     {
+        Gate::authorize('update-grandmaster', $grandmaster);
+
         return view('grandmasters.edit', compact('grandmaster'));
     }
 
     public function update(Request $request, Grandmaster $grandmaster)
     {
+        Gate::authorize('update-grandmaster', $grandmaster);
+
         $data = $this->validateGrandmaster($request);
 
         if ($request->hasFile('image')) {
@@ -55,13 +72,42 @@ class GrandmasterController extends Controller
 
         $grandmaster->update($data);
 
-        return redirect()->route('grandmasters.index')->with('success', 'Данные обновлены.');
+        return redirect()->route('grandmasters.show', $grandmaster)
+            ->with('success', 'Данные обновлены.');
     }
 
+    /**
+     * Мягкое удаление (Soft Delete): автор объекта или администратор.
+     */
     public function destroy(Grandmaster $grandmaster)
     {
+        Gate::authorize('delete-grandmaster', $grandmaster);
+
         $grandmaster->delete();
-        return redirect()->route('grandmasters.index')->with('success', 'Гроссмейстер удалён.');
+
+        return back()->with('success', 'Гроссмейстер удалён.');
+    }
+
+    /**
+     * Восстановление удалённого объекта: только администратор.
+     * Права проверяет middleware маршрута can:restore-grandmaster.
+     */
+    public function restore(Grandmaster $grandmaster)
+    {
+        $grandmaster->restore();
+
+        return back()->with('success', 'Гроссмейстер восстановлен.');
+    }
+
+    /**
+     * Удаление без возврата: только администратор.
+     * Права проверяет middleware маршрута can:force-delete-grandmaster.
+     */
+    public function forceDelete(Grandmaster $grandmaster)
+    {
+        $grandmaster->forceDelete();
+
+        return back()->with('success', 'Гроссмейстер удалён навсегда.');
     }
 
     private function validateGrandmaster(Request $request): array
